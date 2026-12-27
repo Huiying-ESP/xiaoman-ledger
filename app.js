@@ -7,7 +7,7 @@ const fmt=n=>(n/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFrac
 const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
 const icon=n=>`<svg class="icon" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 let book,page='home',month=today().slice(0,7),period='month',kind='expense',form=null,busy=false,draftQueue=Promise.resolve(),pendingRestore=null,offline='正在准备离线资源',persistent='';
-const APP_VERSION='2026.11.22.2';
+const APP_VERSION='2026.11.22.3';
 let updateAvailable=false;
 const getCat=id=>book.categories.find(c=>c.id===id);
 const parents=(type,active=true)=>book.categories.filter(c=>!c.parent&&c.type===type&&(!active||c.active));
@@ -20,19 +20,70 @@ function error(e){const target=$('#sheet-error')||$('#entry-error');if(target)ta
 async function change(fn,options={}){book=await S.update(fn,{expected:book.revision,...options});return book;}
 const mascot=()=>'<div class="mascot"><img src="cat.svg" alt="抱着小账本的小猫"></div>';
 function monthInput(id='view-month',value=month){return `<input class="month-picker" type="month" id="${id}" value="${value}" aria-label="选择月份">`;}
-function row(e){const c=getCat(e.category),sub=getCat(e.sub);return `<button class="transaction" data-detail="${esc(e.id)}"><span class="category-icon">${esc(c?.emoji||'🌿')}</span><span class="txn-copy"><span class="txn-title">${esc(c?.name)}${sub?`<small>· ${esc(sub.name)}</small>`:''}</span><span class="txn-note">${esc([e.type==='expense'&&D.paymentSources[e.paymentSource],e.note].filter(Boolean).join(' · ')||'未填写备注')}</span></span><strong class="txn-amount ${e.type==='income'?'income-value':''}">${e.type==='income'?'+':'−'}${fmt(e.amount)}</strong></button>`;}
+const categoryPaths={
+ '🍙':'M5 3v6q3 4 6 0V3M8 3v18M18 21V3q-5 3-4 10h4',
+ '🚇':'M4 9l2-5h12l2 5 1 2v7H3v-7l1-2h16M6 18v2m12-2v2M6 13h2m8 0h2',
+ '☕':'M3 6h14v7a6 6 0 0 1-6 6H9a6 6 0 0 1-6-6zM17 8h2a3 3 0 0 1 0 6h-2M3 22h15M7 2v1m5-1v1',
+ '🛒':'M3 4h3l3 12h10l2-9H7M10 20h1m6 0h1',
+ '🏠':'M2 11l10-9 10 9M5 9v12h5v-7h4v7h5V9',
+ '🧻':'M4 7h16l1 14H3zM8 10V6a4 4 0 0 1 8 0v4',
+ '💰':'M4 5h16v14H4zM8 9l4 4 4-4M12 13v3M9 14h6'
+};
+function ledgerIcon(emoji){
+ const path=categoryPaths[emoji?.replace('️','')];
+ return path?`<svg class="icon" aria-hidden="true"><path d="${path}"/></svg>`:esc(emoji||'🌿');
+}
+function row(e){const c=getCat(e.category),sub=getCat(e.sub);return `<button class="transaction" data-detail="${esc(e.id)}"><span class="category-icon">${ledgerIcon(c?.emoji)}</span><span class="txn-copy"><span class="txn-title">${esc(c?.name)}${sub?`<small>· ${esc(sub.name)}</small>`:''}</span><span class="txn-note">${esc([e.type==='expense'&&D.paymentSources[e.paymentSource],e.note].filter(Boolean).join(' · ')||'未填写备注')}</span></span><strong class="txn-amount ${e.type==='income'?'income-value':''}">${e.type==='income'?'+':'−'}${fmt(e.amount)}</strong></button>`;}
 function totals(s){return `<div class="month-totals"><div><span class="metric-label">${s.expenseComplete?'支出':'已录支出'}</span><b class="metric-value">${fmt(s.expense)}</b></div><div><span class="metric-label">${s.incomeComplete?'收入':'已录收入'}</span><b class="metric-value income-value">${fmt(s.income)}</b></div><div><span class="metric-label">结余</span><b class="metric-value">${s.expenseComplete&&s.incomeComplete?fmt(s.income-s.expense):'待补全'}</b></div></div>`;}
-function home(){const current=month===today().slice(0,7),s=D.summary(book,month),a=D.allowance(book,today()),budget=D.budgetFor(book,month);const entries=book.entries.filter(e=>e.date.slice(0,7)===month).sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id));
- const dailyExpenses=new Map();
+function budgetDial(current,s,budget){
+ const a=current?D.allowance(book,today()):null;
+ const remaining=budget===null?null:Math.max(0,budget-s.expense);
+ const over=budget!==null&&s.expense>budget;
+ const ratio=budget&&s.expenseComplete?remaining/budget:0;
+ const amount=current?a.daily:remaining;
+ const value=budget===null?'未设预算':!s.expenseComplete?'需补全支出':'¥'+fmt(amount);
+ const status=budget===null?'设置预算':!s.expenseComplete?'按已录支出计算':over?'已超预算':budget===0?'月预算 ¥0.00':'预算剩余 '+(ratio>0&&ratio<0.01?'不足 1':Math.floor(remaining*100/budget))+'%';
+ const ticks=Array.from({length:60},(_,i)=>`<path transform="rotate(${-76+i*152/59} 155 148)" d="M155 9v${i%5===0?30:23}" opacity="${i<Math.round(ratio*60)?1:0.22}"/>`).join('');
+ return `<section class="overview">
+  <button class="dial" data-action="${budget===null||!current?'budget':'explain'}">
+   <svg viewBox="0 0 310 154" aria-hidden="true">${ticks}</svg>
+   <span>${current?'剩余日均可用':'本月剩余预算'}</span>
+   <strong style="--digits:${Math.max(8,value.length)}">${value}</strong>
+   <span>${status}</span>
+  </button>
+  <button class="budget-info" data-action="budget" aria-label="调整预算，${budget===null?'未设置':'月预算 ¥'+fmt(budget)}">
+   <span>${budget===null?'设置月预算':over?'超支 ¥'+fmt(s.expense-budget):'剩余 ¥'+fmt(remaining)} ›</span>
+   <span>${current?'本月还剩 '+a.days+' 天':month>today().slice(0,7)?'未来月份':'历史月份'}</span>
+  </button>
+ </section>`;
+}
+function receipts(entries){
+ const days=new Map();
  for(const e of entries){
-  if(e.type==='expense')dailyExpenses.set(e.date,(dailyExpenses.get(e.date)??0)+e.amount);
+  if(!days.has(e.date))days.set(e.date,{total:0,rows:[]});
+  const day=days.get(e.date);
+  if(e.type==='expense')day.total+=e.amount;
+  day.rows.push(row(e));
  }
- const list=entries.map((e,index)=>{
-  if(entries[index-1]?.date===e.date)return row(e);
-  const total=fmt(dailyExpenses.get(e.date)??0);
-  return `<div class="day-label" style="margin-top:18px"><b>${e.date===today()?'今天':e.date}</b><span>支出 <strong>¥${total}</strong></span></div>`+row(e);
- }).join('');
- const h=book.history[month];return `<header class="app-header"><div><div class="app-wordmark"><span class="mini-flower">✿</span>小满记账</div><p class="caption">小小一笔，慢慢攒下好日子</p></div><button class="round-btn" data-action="search" aria-label="查询账目">${icon('search')}</button></header><div class="app-header">${monthInput()}<span class="caption">${current?'今天 '+today().slice(5).replace('-',' / '):(month>today().slice(0,7)?'未来月份':'历史月份')}</span></div><section class="budget-hero"><button class="hero-kicker" data-action="explain">${current?'☀ 剩余日均可用 ⓘ':'本月剩余预算'}</button><div class="daily-value" style="font-size:${!current||a.complete?'43':'26'}px">${current?(a.complete?(a.daily===null?'未设预算':'¥'+fmt(a.daily)):'需补全支出'):(budget===null?'未设预算':'¥'+fmt(Math.max(0,budget-s.expense)))}</div><p class="hero-caption">${current?`这个月还有 ${a.days} 天，慢慢花就好`:'按该月已录支出计算'}</p>${mascot()}<div class="hero-footer"><span>${current&&a.over?'已超预算':'剩余预算'}<strong>${budget===null?'未设置':'¥'+fmt(current&&a.over?a.over:Math.max(0,budget-s.expense))}</strong></span><button class="subtle-link" data-action="budget">调整预算</button></div><div class="budget-line"><div class="budget-track"><i style="width:${budget===null?0:Math.min(100,budget===0?(s.expense?100:0):s.expense/budget*100)}%"></i></div><span>月预算 ${budget===null?'未设置':'¥'+fmt(budget)}</span></div></section>${(!s.expenseComplete||!s.incomeComplete)?`<div class="soft-note history-reminder"><p>本月还有历史收支待补全。确实没有的金额可确认为 0。</p><button class="history-reminder-button" data-action="history">去补录 ${icon('next')}</button></div>`:''}${totals(s)}${book.draft?'<div class="draft-banner"><span>有一笔还没记完</span><button data-page="entry" class="small-button">继续填写</button></div>':''}<div class="section-heading"><h2>生活的小账单</h2><button class="small-button" data-action="search">查询</button></div>${list||'<div class="empty">这里还没有小记录<br>点「记一笔」，记下今天的生活吧 🌱</div>'}${h?`<button class="history-hint" data-action="history"><span>历史汇总 · 无明细<br>${month}-01 至 ${h.expense?.end||h.income?.end}</span><span>查看 / 修改 →</span></button>`:''}<p class="bottom-whisper">每一笔，都是生活的小脚印 ✧</p>`;}
+ const now=today(),yesterday=new Date(now+'T12:00:00Z');
+ yesterday.setUTCDate(yesterday.getUTCDate()-1);
+ const previous=yesterday.toISOString().slice(0,10);
+ return Array.from(days,([date,day])=>`<section class="receipt">
+  <div class="day-label"><time datetime="${date}">${date===now?'今天':date===previous?'昨天':date}</time>
+  <span>当日支出&nbsp;<strong>¥${fmt(day.total)}</strong></span></div>
+  ${day.rows.join('')}
+ </section>`).join('');
+}
+function home(){
+ const current=month===today().slice(0,7),s=D.summary(book,month),budget=D.budgetFor(book,month);
+ const entries=book.entries.filter(e=>e.date.slice(0,7)===month).sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id));
+ const list=receipts(entries),h=book.history[month];
+ return `<div class="ledger">
+ <header class="ledger-head"><h1>小满记账</h1>
+ <label class="ledger-month">${month.slice(0,4)} 年 ${Number(month.slice(5))} 月 ${icon('next')}${monthInput()}</label>
+ <button data-action="search" aria-label="查询账目">${icon('search')}</button></header>
+ ${budgetDial(current,s,budget)}
+${(!s.expenseComplete||!s.incomeComplete)?`<div class="soft-note history-reminder"><p>本月还有历史收支待补全。确实没有的金额可确认为 0。</p><button class="history-reminder-button" data-action="history">去补录 ${icon('next')}</button></div>`:''}${totals(s)}${book.draft?'<div class="draft-banner"><span>有一笔还没记完</span><button data-page="entry" class="small-button">继续填写</button></div>':''}${list||'<div class="empty">这里还没有小记录<br>点「记一笔」，记下今天的生活吧 🌱</div>'}${h?`<button class="history-hint" data-action="history"><span>历史汇总 · 无明细<br>${month}-01 至 ${h.expense?.end||h.income?.end}</span><span>查看 / 修改 →</span></button>`:''}</div>`;}
 function newForm(){return {id:crypto.randomUUID(),type:'expense',category:parents('expense')[0]?.id||'',sub:'',amount:'',note:'',date:today()};}
 function paymentSourceField(){
  if(form.type!=='expense')return '';
