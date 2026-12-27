@@ -182,3 +182,4 @@ html, body { max-width: 100%; overflow-x: hidden; overscroll-behavior-x: none; }
   input[type=date]::-webkit-calendar-picker-indicator,
   input[type=month]::-webkit-calendar-picker-indicator { filter: none; opacity: 1; }
 }
+.day-label strong{color:var(--ink);font-weight:600}
